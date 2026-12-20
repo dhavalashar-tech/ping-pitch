@@ -1,4 +1,4 @@
-"""Kaaching / PING Network look for Ping Channel Connect.
+"""Kaaching / PING Network look for Ping Pitch.
 
 Colours are taken from the live Kaaching dashboard so both tools feel like one product:
 deep navy headings and numbers, coral buttons, light-blue stat tiles, cream banners,
@@ -161,7 +161,7 @@ def topbar(right=""):
     pill = f'<span class="pcc-pill">{_e(right)}</span>' if right else ""
     st.markdown(
         f'<div class="pcc-top"><div class="pcc-brand"><div class="pcc-logo">P</div>'
-        f'<div><div class="pcc-name">Channel Connect</div><div class="pcc-by">by PING Network</div></div></div>'
+        f'<div><div class="pcc-name">Ping Pitch</div><div class="pcc-by">by PING Network</div></div></div>'
         f'{pill}</div>', unsafe_allow_html=True)
 
 

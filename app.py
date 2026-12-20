@@ -1,4 +1,4 @@
-"""Ping Channel Connect
+"""Ping Pitch
 
 Team adds a channel ID + owner email -> tool creates a private invite link ->
 owner opens it, signs in with Google and allows read-only access ->
@@ -37,7 +37,7 @@ import voice
 import google_oauth as go
 import youtube_data as yd
 
-st.set_page_config(page_title="Ping Channel Connect", page_icon="📊", layout="wide")
+st.set_page_config(page_title="Ping Pitch", page_icon="📊", layout="wide")
 theme.apply()
 
 CFG = st.secrets
@@ -258,7 +258,7 @@ def connect_page():
                  ("3 · Tick all boxes & Allow", "Your dashboard opens straight away.")])
     st.markdown(
         """
-**Read-only.** Channel Connect can only *view* your analytics. It can't upload, edit, delete, comment or change
+**Read-only.** Ping Pitch can only *view* your analytics. It can't upload, edit, delete, comment or change
 anything on your channel.
 
 **Who sees your data:** you, and Ping Network's team (so we can help you with brand deals). We don't sell it or
@@ -343,7 +343,7 @@ def creator_app():
     dashboard(row)
     st.divider()
     with st.expander("Disconnect my channel"):
-        st.write("Removes Channel Connect's access to your channel and deletes your data from this tool. "
+        st.write("Removes Ping Pitch's access to your channel and deletes your data from this tool. "
                  "You can connect again any time.")
         if st.button("Disconnect and delete my data", type="secondary"):
             if row.get("refresh_token_enc"):
@@ -363,7 +363,7 @@ def team_login():
     if st.session_state.get("authed"):
         return True
     theme.topbar("Team")
-    theme.hero("Ping Channel Connect",
+    theme.hero("Ping Pitch",
                "Real YouTube Analytics for brand pitches — audience age, gender & cities, watch time, "
                "traffic, revenue and AI comment insights, in one PDF.", "📊")
     pw = st.text_input("Team password", type="password")

@@ -1,4 +1,4 @@
-"""Storage for Ping Channel Connect.
+"""Storage for Ping Pitch.
 
 SQLite is used so the app runs with zero setup. For production, swap this
 module for Postgres / Supabase (same function names) - see README.

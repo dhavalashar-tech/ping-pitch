@@ -1,4 +1,4 @@
-# Ping Channel Connect
+# Ping Pitch
 
 An internal Ping Network tool. The team enters a **YouTube channel ID + the channel owner's email**. The owner gets a link,
 signs in with Google and approves **read-only** access. After that, the team can see the channel's analytics at any time,

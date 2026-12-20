@@ -1,4 +1,4 @@
-"""PDF channel report for Ping Channel Connect (fpdf2 + matplotlib)."""
+"""PDF channel report for Ping Pitch (fpdf2 + matplotlib)."""
 import datetime as dt
 import io
 import os

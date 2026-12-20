@@ -19,7 +19,7 @@ from googleapiclient.errors import HttpError
 import youtube_data as yd
 
 REPORT_TYPE = "channel_reach_basic_a1"
-JOB_NAME = "Ping Channel Connect - reach"
+JOB_NAME = "Ping Pitch - reach"
 
 
 def _from_analytics(creds, start, end):
