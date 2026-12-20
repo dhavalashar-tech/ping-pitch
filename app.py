@@ -1369,24 +1369,12 @@ def team_app():
         return
     st.sidebar.text_input("Your name", key="me", help="Saved as 'Added by' on channels you add")
     theme.topbar("Team workspace")
-    rows = db.list_channels()
-    creators = [r for r in rows if (r["added_by"] or "") == SELF_ADDED]
-    team = [r for r in rows if (r["added_by"] or "") != SELF_ADDED]
-
-    st.sidebar.markdown("### Spaces")
-    space = st.sidebar.radio(
-        "Spaces", [f"👥 Creators ({len(creators)})", f"🏢 Ping team ({len(team)})", "➕ Add channel"],
-        label_visibility="collapsed")
-
-    if space.startswith("👥"):
-        theme.section("Creators", "👥", "Channels whose owners connected themselves via the public link")
-        st.caption(f"Public link to share: {CONNECT_URL}")
-        channels_tab(creators, "creators", "No creators have connected yet. Share the public link above.")
-    elif space.startswith("🏢"):
-        theme.section("Ping team", "🏢", "Channels your team added and invited")
-        channels_tab(team, "team", "No team-added channels yet. Open the 'Add channel' space.")
-    else:
-        theme.section("Add channel", "➕", "Invite a channel owner to connect")
+    st.caption(f"Public link for creators to connect on their own: {CONNECT_URL}")
+    t_channels, t_add = st.tabs(["Channels", "Add channel"])
+    with t_channels:
+        channels_tab(db.list_channels(), "all",
+                     "No channels yet. Add one in 'Add channel', or share the public link above.")
+    with t_add:
         add_channel_tab()
 
 
