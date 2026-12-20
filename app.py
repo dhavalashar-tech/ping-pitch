@@ -249,6 +249,9 @@ def handle_callback(qp):
 # ------------------------------------------------------------------ creators (self-serve)
 def connect_page():
     theme.topbar("Free for creators")
+    if st.button("← Back", key="connect_back"):
+        st.query_params.clear()
+        st.rerun()
     st.markdown("# Your channel's brand-ready media kit, free")
     theme.hero("Connect once, get your real numbers in a pitch-ready PDF",
                "See who actually watches you - age, gender, cities and countries - plus watch time, traffic, "
@@ -359,21 +362,68 @@ def creator_app():
 
 
 # ------------------------------------------------------------------ team side
+def home_page():
+    """Front door: choose Creators or Ping team."""
+    theme.topbar()
+    st.markdown("# Ping Pitch")
+    st.caption("Real YouTube Analytics, turned into a brand-ready media kit.")
+    st.write("")
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        with st.container(border=True):
+            st.markdown("### 👥  Creators")
+            st.write("Connect your YouTube channel and get your own brand-ready media kit — free. "
+                     "Real audience, watch time, top content and comment insights, in one PDF.")
+            st.write("")
+            if st.button("Continue as creator", type="primary", key="go_creator"):
+                st.query_params["connect"] = ""
+                st.rerun()
+    with c2:
+        with st.container(border=True):
+            st.markdown("### 🏢  Ping team")
+            st.write("Ping staff — open the team workspace to add channels, send invites "
+                     "and build brand pitches for every creator.")
+            st.write("")
+            if st.button("Team login", type="primary", key="go_team"):
+                st.query_params["team"] = ""
+                st.rerun()
+
+
 def team_login():
     if st.session_state.get("authed"):
         return True
     theme.topbar("Team")
+    if st.button("← Back", key="team_back"):
+        st.query_params.clear()
+        st.rerun()
     theme.hero("Ping Pitch",
                "Real YouTube Analytics for brand pitches — audience age, gender & cities, watch time, "
                "traffic, revenue and AI comment insights, in one PDF.", "📊")
-    pw = st.text_input("Team password", type="password")
-    st.caption(f"Are you a creator? [Connect your channel here →]({CONNECT_URL})")
-    if pw:
-        if hmac.compare_digest(pw, CFG["TEAM_PASSWORD"]):
-            st.session_state.authed = True
-            st.rerun()
-        else:
-            st.error("Wrong password")
+    try:
+        members = dict(CFG["team_members"])
+    except Exception:
+        members = {}
+
+    if members:
+        name = st.selectbox("Your name", ["— select —"] + sorted(members))
+        pw = st.text_input("Password", type="password")
+        st.caption(f"Are you a creator? [Connect your channel here →]({CONNECT_URL})")
+        if pw and name != "— select —":
+            if hmac.compare_digest(str(pw), str(members[name])):
+                st.session_state.authed = True
+                st.session_state.me = name
+                st.rerun()
+            else:
+                st.error("Wrong name or password")
+    else:
+        pw = st.text_input("Team password", type="password")
+        st.caption(f"Are you a creator? [Connect your channel here →]({CONNECT_URL})")
+        if pw:
+            if hmac.compare_digest(str(pw), str(CFG["TEAM_PASSWORD"])):
+                st.session_state.authed = True
+                st.rerun()
+            else:
+                st.error("Wrong password")
     return False
 
 
@@ -1353,5 +1403,7 @@ elif st.session_state.get("creator"):
     creator_app()
 elif "connect" in qp:
     connect_page()
-else:
+elif st.session_state.get("authed") or "team" in qp:
     team_app()
+else:
+    home_page()
