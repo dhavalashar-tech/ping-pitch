@@ -1270,10 +1270,13 @@ def dashboard(row):
     voice_section(row, rng)
 
 
-def channels_tab():
-    rows = db.list_channels()
+SELF_ADDED = "Self sign-up"
+
+
+def channels_tab(rows, key, empty_msg):
+    """List one group of channels (creators or team-added) with open / invite / remove."""
     if not rows:
-        st.info("No channels yet. Add one in the 'Add channel' tab.")
+        st.info(empty_msg)
         return
     badge = {"connected": "🟢 Connected", "pending": "🟡 Waiting for owner", "revoked": "🔴 Access removed"}
     table = pd.DataFrame([{
@@ -1288,7 +1291,7 @@ def channels_tab():
     st.dataframe(table, hide_index=True, width="stretch")
 
     labels = {f'{r["channel_title"] or r["channel_id"]} — {badge.get(r["status"])}': r["channel_id"] for r in rows}
-    pick = st.selectbox("Open channel", list(labels))
+    pick = st.selectbox("Open channel", list(labels), key=f"pick::{key}")
     row = db.get_channel(labels[pick])
 
     if row["status"] == "connected":
@@ -1296,13 +1299,13 @@ def channels_tab():
     else:
         st.warning("The owner has not connected this channel yet." if row["status"] == "pending"
                    else "Access was removed. Send a new link to reconnect.")
-        if st.button("Create a new invite link"):
+        if st.button("Create a new invite link", key=f"invite::{key}"):
             token = db.create_invite(row["channel_id"])
             st.code(invite_link(token), language=None)
 
     with st.expander("Remove this channel"):
         st.write("Deletes it from the tool and gives up Ping's access.")
-        if st.button("Remove channel", type="secondary"):
+        if st.button("Remove channel", type="secondary", key=f"rm::{key}"):
             if row.get("refresh_token_enc"):
                 go.revoke(db.decrypt(row["refresh_token_enc"]))
             db.delete_channel(row["channel_id"])
@@ -1317,10 +1320,18 @@ def team_app():
     st.sidebar.text_input("Your name", key="me", help="Saved as 'Added by' on channels you add")
     theme.topbar("Team workspace")
     st.caption(f"Public link for creators to connect on their own: {CONNECT_URL}")
-    tab1, tab2 = st.tabs(["Channels", "Add channel"])
-    with tab1:
-        channels_tab()
-    with tab2:
+    rows = db.list_channels()
+    creators = [r for r in rows if (r["added_by"] or "") == SELF_ADDED]
+    team = [r for r in rows if (r["added_by"] or "") != SELF_ADDED]
+    t_creators, t_team, t_add = st.tabs(
+        [f"Creators ({len(creators)})", f"Ping team ({len(team)})", "Add channel"])
+    with t_creators:
+        st.caption("Channels whose owners connected themselves via the public link.")
+        channels_tab(creators, "creators", "No creators have connected yet. Share the public link above.")
+    with t_team:
+        st.caption("Channels your team added and invited.")
+        channels_tab(team, "team", "No team-added channels yet. Use the 'Add channel' tab.")
+    with t_add:
         add_channel_tab()
 
 
