@@ -90,8 +90,8 @@ def signup_state_ok(state, max_age=3600):
         return False
 
 
-def signup_auth_url():
-    return go.build_auth_url(CLIENT_ID, REDIRECT_URI, signup_state(), go.scopes_for(False))
+def signup_auth_url(include_revenue=False):
+    return go.build_auth_url(CLIENT_ID, REDIRECT_URI, signup_state(), go.scopes_for(include_revenue))
 
 
 def ai_gate(channel_id):
@@ -271,7 +271,9 @@ share it with anyone else.
 [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 """
     )
-    st.link_button("Continue with Google", signup_auth_url(), type="primary")
+    share_rev = st.checkbox("Also share my revenue data (optional) — lets the report show earnings for brand pitches",
+                            value=False, key="rev_opt")
+    st.link_button("Continue with Google", signup_auth_url(share_rev), type="primary")
     st.caption("Already connected? Click the same button to sign back in.")
 
 
