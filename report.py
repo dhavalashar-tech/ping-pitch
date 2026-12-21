@@ -147,7 +147,7 @@ def _section(pdf, title):
     pdf.set_font("Noto", "B", 12)
     pdf.set_text_color(*NAVY)
     pdf.cell(0, 7, title, new_x="LMARGIN", new_y="NEXT")
-    pdf.set_draw_color(*ACCENT)
+    pdf.set_draw_color(*(RED if _DIAG else ACCENT))
     pdf.set_line_width(0.6)
     pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + 18, pdf.get_y())
     pdf.ln(3)
@@ -1639,6 +1639,12 @@ def _diagnosis_body(pdf, data, start, end, contact_email, booking_link, voice):
         _sec_trends(pdf, data)
         _sec_traffic(pdf, data)
         _sec_audience(pdf, data)
+        if voice:                       # Audience Voice pages (kept per the brief)
+            if "summary" in voice:
+                _voice(pdf, voice, pitch=False)
+            else:
+                for label, v in voice.items():
+                    _voice(pdf, v, label, False)
         _sec_takeaways(pdf, data)
         _sec_cta(pdf, data, contact_email, booking_link)
         return bytes(pdf.output())
