@@ -520,9 +520,10 @@ def _uploads_by_day(data):
     return out
 
 
-def _cause(day, uploads):
+def _cause(day, uploads, ad_heavy=False):
     """Short cause tag for a peak/dip, per the brief's logic: upload that day or the day before,
-    else a festival/season, else 'No clear cause in the data'."""
+    else a festival/season, else — when the channel's traffic is mostly paid — a likely ad push,
+    otherwise 'No clear cause'."""
     d = pd.Timestamp(day)
     for off in (0, -1):
         key = (d + pd.Timedelta(days=off)).strftime("%Y-%m-%d")
@@ -532,7 +533,7 @@ def _cause(day, uploads):
     fest = _festival(day)
     if fest:
         return fest
-    return "No clear cause"
+    return "likely ad push" if ad_heavy else "No clear cause"
 
 
 def _peaks_dips(y):
@@ -559,7 +560,7 @@ def _peaks_dips(y):
     return peaks, dips
 
 
-def _annotated_daily_chart(daily, uploads, color):
+def _annotated_daily_chart(daily, uploads, color, ad_heavy=False):
     x = pd.to_datetime(daily["day"])
     y = daily["views"].astype(float).reset_index(drop=True)
     xd = x.reset_index(drop=True)
@@ -576,12 +577,12 @@ def _annotated_daily_chart(daily, uploads, color):
     peaks, dips = _peaks_dips(y)
     span = (y.max() - y.min()) or 1
     for i in peaks:
-        ax.annotate(f"{xd[i]:%d %b} · {_cause(xd[i], uploads)}", (xd[i], y[i]),
+        ax.annotate(f"{xd[i]:%d %b} · {_cause(xd[i], uploads, ad_heavy)}", (xd[i], y[i]),
                     xytext=(0, 9), textcoords="offset points", ha="center", fontsize=6.5,
                     color="#8B1A1A", fontweight="bold")
-    for i in dips:
-        ax.annotate(f"{xd[i]:%d %b} dip · {_cause(xd[i], uploads)}", (xd[i], y[i]),
-                    xytext=(0, -12), textcoords="offset points", ha="center", fontsize=6.5, color="#555555")
+    for n, i in enumerate(dips):
+        ax.annotate(f"{xd[i]:%d %b} dip · {_cause(xd[i], uploads, ad_heavy)}", (xd[i], y[i]),
+                    xytext=(0, -12 - 9 * n), textcoords="offset points", ha="center", fontsize=6.5, color="#555555")
     ax.set_ylim(bottom=0, top=y.max() + span * 0.22)
     ax.set_title("Daily views — uploads marked, peaks and dips labelled", loc="left", fontsize=10,
                  color="#1D318A", fontweight="bold")
@@ -1260,7 +1261,7 @@ def _sec_usp(pdf, data):
         _heading(pdf, "Where lifetime views come from")
         pdf.ln(1)
         total = fm["views"].sum() or 1
-        _tiles(pdf, [(_format_name(r.iloc[0]), f"{_n(r['views'])} · {r['views'] / total:.0%}")
+        _tiles(pdf, [(_format_name(r.iloc[0]), _n(r["views"]), f"{r['views'] / total:.0%} of lifetime views")
                      for _, r in fm.head(4).iterrows()], per_row=min(4, len(fm)))
 
 
@@ -1274,7 +1275,10 @@ def _proc(v, today):
 
 
 def _fmt_list_table(pdf, rows, cross_titles, shorts, today, metric_label="Views"):
-    """One video list as a table. cross_titles = set of titles to tag with the cross-reference note."""
+    """One video list as a table. Optional metric columns are shown only when at least one row
+    carries real data for them (so the period list, which only has views, drops the empty
+    %-viewed / engagement / posted columns instead of printing 0% and blanks). Missing cells
+    render as an em dash, never a fake 0."""
     full = pdf.w - pdf.l_margin - pdf.r_margin
     if not rows:
         pdf.set_font("Noto", size=8)
@@ -1282,32 +1286,54 @@ def _fmt_list_table(pdf, rows, cross_titles, shorts, today, metric_label="Views"
         pdf.cell(0, 4.6, "  (none in this period)", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(1)
         return
-    body = []
-    for i, v in enumerate(rows[:10], 1):
-        title = v["title"]
-        if v["title"] in cross_titles:
-            title += "  — " + cross_titles[v["title"]]
-        if _proc(v, today):
-            views, pct, eng = "Processing", "–", "–"
-        else:
-            views = _n(v["views"])
-            pct = f"{v['pct_viewed']}%"
-            eng = f"{v['engagement']:.2f}%"
-        posted = _posted(v["published"])
-        if shorts:
-            saves = _n(v["saves"]) if v.get("saves") else "—"
-            shares = _n(v["shares"]) if v.get("shares") else "—"
-            body.append((i, title, posted, views, pct, "—", saves, shares))
-        else:
-            body.append((i, title, posted, views, pct, eng, _n(v.get("subs", 0))))
+    rows = list(rows[:10])
+    proc = {id(v): _proc(v, today) for v in rows}
+
+    def has(key):   # a column earns its place only if some settled row has a real value
+        return any((v.get(key) or 0) > 0 and not proc[id(v)] for v in rows)
+
+    def opt(key, fmt):
+        def cell(v):
+            if proc[id(v)]:
+                return "—"
+            x = v.get(key)
+            return fmt(x) if x else "—"
+        return cell
+
+    def views_cell(v):
+        return "Processing" if proc[id(v)] else _n(v["views"])
+
+    # column spec: (header, align, fixed weight | None for the Video column that takes the rest)
+    spec = [("#", "L", 0.04, None), ("Video", "L", None, None)]
+    if any(_posted(v["published"]) for v in rows):
+        spec.append(("Posted", "L", 0.11, lambda v: _posted(v["published"]) or "—"))
+    spec.append((metric_label, "R", 0.13, views_cell))
     if shorts:
-        _table(pdf, ["#", "Video", "Posted", metric_label, "% view", "Stayed", "Saves", "Shares"], body,
-               [full * .04, full * .40, full * .09, full * .12, full * .09, full * .09, full * .08, full * .09],
-               ["L", "L", "L", "R", "R", "R", "R", "R"], wrap=(1,))
+        if has("pct_viewed"):
+            spec.append(("% view", "R", 0.09, opt("pct_viewed", lambda x: f"{round(x)}%")))
+        if has("saves"):
+            spec.append(("Saves", "R", 0.09, opt("saves", _n)))
+        if has("shares"):
+            spec.append(("Shares", "R", 0.09, opt("shares", _n)))
     else:
-        _table(pdf, ["#", "Video", "Posted", metric_label, "% viewed", "Engage.", "Subs +"], body,
-               [full * .04, full * .44, full * .11, full * .13, full * .10, full * .09, full * .09],
-               ["L", "L", "L", "R", "R", "R", "R"], wrap=(1,))
+        if has("pct_viewed"):
+            spec.append(("% viewed", "R", 0.10, opt("pct_viewed", lambda x: f"{round(x)}%")))
+        if has("engagement"):
+            spec.append(("Engage.", "R", 0.10, opt("engagement", lambda x: f"{x:.2f}%")))
+        if has("subs"):
+            spec.append(("Subs +", "R", 0.09, opt("subs", _n)))
+    used = sum(w for _, _, w, _ in spec if w)
+    headers = [s[0] for s in spec]
+    aligns = [s[1] for s in spec]
+    widths = [full * ((1 - used) if w is None else w) for _, _, w, _ in spec]
+    body = []
+    for i, v in enumerate(rows, 1):
+        title = v["title"] + ("  — " + cross_titles[v["title"]] if v["title"] in cross_titles else "")
+        row = []
+        for h, _, _, fn in spec:
+            row.append(i if h == "#" else title if h == "Video" else fn(v))
+        body.append(tuple(row))
+    _table(pdf, headers, body, widths, aligns, wrap=(headers.index("Video"),))
     pdf.ln(1)
 
 
@@ -1334,9 +1360,9 @@ def _sec_format(pdf, data, label, num):
     if shorts:
         pdf.set_font("Noto", size=7.8)
         pdf.set_text_color(*GREY)
-        pdf.multi_cell(0, 4, "Stayed to watch (swipe rate) is a YouTube Studio metric, not in the API — it fills in "
-                             "once a Studio export is uploaded. Saves = times a video was added to a playlist; "
-                             "Shares = times it was sent to someone.", new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(0, 4, "Saves = times a video was added to a playlist; Shares = times it was sent to "
+                             "someone. Stayed to watch (swipe rate) is a YouTube Studio metric, not in the API — it "
+                             "is added as a column once a Studio export is uploaded.", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(1)
     period_titles = {v["title"] for v in top_period}
     all_titles = {v["title"] for v in all_time}
@@ -1411,22 +1437,28 @@ def _sec_trends(pdf, data):
     if (daily is None or daily.empty) and (y is None or y.empty):
         return
     _num_section(pdf, 6, "Trends", "Each graph marks uploads and labels its biggest peaks and dips.")
+    tr = data.get("traffic")
+    ad_heavy = False
+    if tr is not None and not tr.empty:
+        tot = tr["views"].sum() or 1
+        adv = tr[tr.iloc[:, 0].astype(str) == "ADVERTISING"]["views"].sum()
+        ad_heavy = adv / tot > 0.5
     if daily is not None and not daily.empty:
         _heading(pdf, "Daily views")
         pdf.ln(1)
         uploads = _uploads_by_day(data)
-        pdf.image(_annotated_daily_chart(daily, uploads, CHART_BLUE), w=pdf.w - 30)
+        pdf.image(_annotated_daily_chart(daily, uploads, CHART_BLUE, ad_heavy), w=pdf.w - 30)
         pdf.ln(1)
         block = _diag(data, "trends_daily")
         if not block.get("tells"):
             yv = daily["views"].astype(float).reset_index(drop=True)
             xd = pd.to_datetime(daily["day"]).reset_index(drop=True)
             pk, dp = _peaks_dips(yv)
-            tells = [f"Biggest peak: {_n(yv[pk[0]])} views on {xd[pk[0]]:%d %b} — {_cause(xd[pk[0]], uploads)}."]
+            tells = [f"Biggest peak: {_n(yv[pk[0]])} views on {xd[pk[0]]:%d %b} — {_cause(xd[pk[0]], uploads, ad_heavy)}."]
             if len(pk) > 1:
-                tells.append(f"Next peak: {_n(yv[pk[1]])} on {xd[pk[1]]:%d %b} — {_cause(xd[pk[1]], uploads)}.")
+                tells.append(f"Next peak: {_n(yv[pk[1]])} on {xd[pk[1]]:%d %b} — {_cause(xd[pk[1]], uploads, ad_heavy)}.")
             if dp:
-                tells.append(f"Sharpest dip: {_n(yv[dp[0]])} on {xd[dp[0]]:%d %b} — {_cause(xd[dp[0]], uploads)}.")
+                tells.append(f"Sharpest dip: {_n(yv[dp[0]])} on {xd[dp[0]]:%d %b} — {_cause(xd[dp[0]], uploads, ad_heavy)}.")
             block = {"tells": tells,
                      "actions": ["Publish the next long-form recipe the day after a peak, when reach is highest.",
                                  "If a peak has no upload behind it, check whether an ad push drove it and for how long."]}

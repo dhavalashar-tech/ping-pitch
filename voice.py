@@ -123,7 +123,9 @@ def _build_prompt(channel_title, comments):
         "brands, or viewers asking where to buy / which brand to use. Leave out compliments about the creator's "
         "looks, clothes, voice or personality and one-off personal remarks. Summary and themes: factual and "
         "grounded, no marketing hype. "
-        "Sentiment must add up to 100. unanswered_highlights: up to 5 comments with owner_replied=no "
+        "Sentiment must add up to 100, and the summary's description of the tone MUST match those numbers "
+        "(do not call it 'mostly positive' if negative is as high as or higher than positive; if positive and "
+        "negative are close, describe it as mixed/divided). unanswered_highlights: up to 5 comments with owner_replied=no "
         "that most deserve a reply. Use empty lists when nothing fits. Be specific, not generic.\n\n"
         "COMMENTS:\n" + "\n".join(lines)
     )
@@ -140,6 +142,14 @@ def _parse(text):
     data.setdefault("sentiment", {})
     data.setdefault("summary", "")
     data.setdefault("languages", "")
+    # keep sentiment sane: non-negative ints that total 100 (so the boxes never contradict each other)
+    s = data["sentiment"]
+    vals = {k: max(0, int(round(float(s.get(k, 0) or 0)))) for k in ("positive", "neutral", "negative")}
+    tot = sum(vals.values())
+    if tot and tot != 100:
+        vals = {k: round(v * 100 / tot) for k, v in vals.items()}
+        vals["neutral"] = 100 - vals["positive"] - vals["negative"]   # absorb rounding
+    data["sentiment"] = vals
     return data
 
 
