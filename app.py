@@ -27,6 +27,8 @@ from google.auth.exceptions import RefreshError
 from googleapiclient.errors import HttpError
 
 import db
+import diagnosis_data
+import diagnosis_report
 import recent
 import reach
 import report
@@ -672,6 +674,34 @@ def pdf_for(channel_id, start, end, voice_json="", sections=tuple(PDF_DEFAULT), 
     """All arguments are part of the cache key, so the PDF is rebuilt whenever any of them changes."""
     data, _ = load_all(channel_id, start, end)
     data = dict(data)
+    if mode == "diagnosis":
+        row = db.get_channel(channel_id)
+        if not row or row["status"] != "connected":
+            raise ValueError("Channel authorization is no longer active.")
+        cr = creds_for(row)
+        try:
+            data["yearly"] = load_yearly(channel_id)
+        except Exception:
+            data["yearly"] = pd.DataFrame()
+        info = data.get("info") or {}
+        created = info.get("snippet", {}).get("publishedAt", "")[:10] or "2006-01-01"
+        data["diagnosis"] = diagnosis_data.collect(
+            cr, channel_id, start, end, max(created, "2006-01-01"),
+            daily=data.get("daily"), yearly=data.get("yearly"))
+        try:
+            data["lifetime"] = load_lifetime(channel_id, usp_week())[0]
+        except Exception:
+            pass
+        if usp_json:
+            data["usp"] = json.loads(usp_json)
+        if recent_json and "Last 10 uploads" in sections:
+            data["recent_decode"] = json.loads(recent_json)
+            try:
+                data["recent"] = load_recent(channel_id, dt.date.today().isoformat())
+            except Exception:
+                pass
+        v = json.loads(voice_json) if voice_json and "Audience Voice" in sections else None
+        return diagnosis_report.build(data, start, end, voice=v)
     if "Creator USP (lifetime)" in sections:
         try:
             data["lifetime"] = load_lifetime(channel_id, usp_week())[0]
@@ -1175,9 +1205,16 @@ def dashboard(row):
                                           placeholder="you@pingnetwork.in")
             booking_link = c2.text_input("Booking link (optional)", key=f"cbook::{cid}",
                                          placeholder="e.g. calendly.com/ping")
-        sections = st.multiselect("Sections to include", PDF_SECTIONS, default=PDF_DEFAULT, key=f"sec::{cid}",
-                                  help="Revenue is off by default because creator earnings usually aren't shared with brands.")
-        st.caption("The date range above applies to every section except the 12-month trend.")
+        if mode == "diagnosis":
+            st.caption("New action-oriented diagnosis: ten core sections, including separate long-form and Shorts lists. Optional AI comment analyses are preserved.")
+            sections = ["Creator USP (lifetime)"] + st.multiselect(
+                "Optional comment analysis", ["Last 10 uploads", "Audience Voice"],
+                default=["Last 10 uploads", "Audience Voice"], key=f"diagsec::{cid}")
+            st.caption("Selected dates apply to period metrics. Lifetime rankings, latest uploads and 12-month trends have separate coverage.")
+        else:
+            sections = st.multiselect("Sections to include", PDF_SECTIONS, default=PDF_DEFAULT, key=f"sec::{cid}",
+                                      help="Revenue is off by default because creator earnings usually aren't shared with brands.")
+            st.caption("The date range above applies to every section except the 12-month trend.")
         vk = voice_key(cid, rng[0], rng[1])
         if "Audience Voice" in sections and not st.session_state.get(vk):
             if "ANTHROPIC_API_KEY" in CFG:
@@ -1194,35 +1231,37 @@ def dashboard(row):
         if "Last 10 uploads" in sections and not st.session_state.get(rk) and "ANTHROPIC_API_KEY" in CFG:
             st.button("➕ Add comment decoding for the last 10 uploads (1–2 minutes)", key=f"addrecent::{cid}",
                       on_click=lambda: st.session_state.__setitem__(rk, True))
-        try:
-            voices = voices_for(cid, rng[0], rng[1]) \
-                if st.session_state.get(voice_key(cid, rng[0], rng[1])) and "Audience Voice" in sections else {}
-            today = dt.date.today().isoformat()
-            rdec = {}
-            if "Last 10 uploads" in sections and st.session_state.get(recent_key(cid, today)):
-                try:
-                    rdec = decode_recent(cid, today)
-                except Exception:
-                    rdec = {}
-            ures = {}
-            if "Creator USP (lifetime)" in sections and st.session_state.get(usp_key(cid, usp_week())):
-                try:
-                    ures = usp_for(cid, usp_week())
-                except Exception:
-                    ures = {}
-            pdf_bytes = pdf_for(cid, rng[0], rng[1], json.dumps(voices) if voices else "",
-                                tuple(x for x in PDF_SECTIONS if x in sections), brand or "",
-                                json.dumps(rdec) if rdec else "", json.dumps(ures) if ures else "",
-                                mode, contact_email or "", booking_link or "",
-                                (db.get_studio(cid) or {}).get("data_json", ""))
-            safe_name = re.sub(r"[^A-Za-z0-9]+", "_", (info or {}).get("snippet", {}).get("title", cid))
-            suffix = f"_for_{re.sub(r'[^A-Za-z0-9]+', '_', brand).strip('_')}" if brand.strip() else ""
-            label = "Brand Pitch" if mode == "pitch" else "Diagnosis"
-            st.download_button(f"📄 Download {label} PDF" + (" (with Audience Voice)" if voices else ""), pdf_bytes,
-                               type="primary", mime="application/pdf",
-                               file_name=f"{safe_name}_{label.replace(' ', '_')}{suffix}_{rng[0]:%d%b}-{rng[1]:%d%b%Y}.pdf")
-        except Exception as e:
-            st.caption(f"PDF report unavailable: {e}")
+        generate = mode == "pitch" or st.button("Generate diagnosis PDF", key=f"diagnose::{cid}", type="primary")
+        if generate:
+            try:
+                voices = voices_for(cid, rng[0], rng[1]) \
+                    if st.session_state.get(voice_key(cid, rng[0], rng[1])) and "Audience Voice" in sections else {}
+                today = dt.date.today().isoformat()
+                rdec = {}
+                if "Last 10 uploads" in sections and st.session_state.get(recent_key(cid, today)):
+                    try:
+                        rdec = decode_recent(cid, today)
+                    except Exception:
+                        rdec = {}
+                ures = {}
+                if "Creator USP (lifetime)" in sections and st.session_state.get(usp_key(cid, usp_week())):
+                    try:
+                        ures = usp_for(cid, usp_week())
+                    except Exception:
+                        ures = {}
+                pdf_bytes = pdf_for(cid, rng[0], rng[1], json.dumps(voices) if voices else "",
+                                    tuple(x for x in PDF_SECTIONS if x in sections), brand or "",
+                                    json.dumps(rdec) if rdec else "", json.dumps(ures) if ures else "",
+                                    mode, contact_email or "", booking_link or "",
+                                    (db.get_studio(cid) or {}).get("data_json", ""))
+                safe_name = re.sub(r"[^A-Za-z0-9]+", "_", (info or {}).get("snippet", {}).get("title", cid))
+                suffix = f"_for_{re.sub(r'[^A-Za-z0-9]+', '_', brand).strip('_')}" if brand.strip() else ""
+                label = "Brand Pitch" if mode == "pitch" else "Diagnosis"
+                st.download_button(f"📄 Download {label} PDF" + (" (with Audience Voice)" if voices else ""), pdf_bytes,
+                                   type="primary", mime="application/pdf",
+                                   file_name=f"{safe_name}_{label.replace(' ', '_')}{suffix}_{rng[0]:%d%b}-{rng[1]:%d%b%Y}.pdf")
+            except Exception as e:
+                st.caption(f"PDF report unavailable: {e}")
 
     if info:
         stats = info.get("statistics", {})
@@ -1397,3 +1436,4 @@ elif st.session_state.get("authed") or "team" in qp:
     team_app()
 else:
     home_page()
+

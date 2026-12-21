@@ -24,8 +24,8 @@ def my_channels(creds):
     return resp.get("items", [])
 
 
-def run_report(creds, start, end, metrics, dimensions=None, sort=None, max_results=None, filters=None):
-    args = dict(ids="channel==MINE", startDate=start, endDate=end, metrics=metrics)
+def run_report(creds, start, end, metrics, dimensions=None, sort=None, max_results=None, filters=None, start_index=None, channel_id=None):
+    args = dict(ids="channel==" + (channel_id or "MINE"), startDate=start, endDate=end, metrics=metrics)
     if dimensions:
         args["dimensions"] = dimensions
     if sort:
@@ -34,6 +34,8 @@ def run_report(creds, start, end, metrics, dimensions=None, sort=None, max_resul
         args["maxResults"] = max_results
     if filters:
         args["filters"] = filters
+    if start_index:
+        args["startIndex"] = start_index
     resp = _yta(creds).reports().query(**args).execute()
     cols = [h["name"] for h in resp.get("columnHeaders", [])]
     return pd.DataFrame(resp.get("rows", []), columns=cols)
@@ -71,7 +73,8 @@ def video_details(creds, video_ids):
             out[v["id"]] = {"title": v["snippet"]["title"],
                             "published": v["snippet"].get("publishedAt", "")[:10],
                             "seconds": _seconds(v.get("contentDetails", {}).get("duration")),
-                            "live": "liveStreamingDetails" in v}
+                            "live": "liveStreamingDetails" in v,
+                            "thumbnail": v["snippet"].get("thumbnails", {}).get("default", {}).get("url", "")}
     return out
 
 
@@ -98,3 +101,4 @@ def latest_uploads(creds, channel_id, n=10):
              "published": it["contentDetails"].get("videoPublishedAt", "")[:10]} for it in items]
     vids.sort(key=lambda v: v["published"], reverse=True)
     return vids[:n]
+
