@@ -1235,6 +1235,13 @@ def dashboard(row):
             safe_name = re.sub(r"[^A-Za-z0-9]+", "_", (info or {}).get("snippet", {}).get("title", cid))
             suffix = f"_for_{re.sub(r'[^A-Za-z0-9]+', '_', brand).strip('_')}" if brand.strip() else ""
             label = "Brand Pitch" if mode == "pitch" else "Diagnosis"
+            # Keep Ping's own copy of every report a creator generates (deduped by content hash).
+            if st.session_state.get("creator"):
+                try:
+                    db.save_report(cid, (info or {}).get("snippet", {}).get("title", ""), mode,
+                                   rng[0], rng[1], bool(voices), "creator", pdf_bytes)
+                except Exception:
+                    pass
             st.download_button(f"📄 Download {label} PDF" + (" (with Audience Voice)" if voices else ""), pdf_bytes,
                                type="primary", mime="application/pdf",
                                file_name=f"{safe_name}_{label.replace(' ', '_')}{suffix}_{rng[0]:%d%b}-{rng[1]:%d%b%Y}.pdf")
@@ -1389,12 +1396,42 @@ def team_app():
     st.sidebar.text_input("Your name", key="me", help="Saved as 'Added by' on channels you add")
     theme.topbar("Team workspace")
     st.caption(f"Public link for creators to connect on their own: {CONNECT_URL}")
-    t_channels, t_add = st.tabs(["Channels", "Add channel"])
+    saved = db.list_reports()
+    rep_label = f"Creator reports ({len(saved)})" if saved else "Creator reports"
+    t_channels, t_add, t_reports = st.tabs(["Channels", "Add channel", rep_label])
     with t_channels:
         channels_tab(db.list_channels(), "all",
                      "No channels yet. Add one in 'Add channel', or share the public link above.")
     with t_add:
         add_channel_tab()
+    with t_reports:
+        reports_tab(saved)
+
+
+def reports_tab(saved):
+    """Every PDF a creator generated for themselves — Ping's own copy, newest first."""
+    st.write("Your copy of every report a creator downloaded, saved automatically.")
+    if not saved:
+        st.info("No creator reports yet. A copy is kept here each time a creator downloads their report.")
+        return
+    table = pd.DataFrame([{
+        "Channel": r["channel_title"] or r["channel_id"],
+        "Report": "Brand Pitch" if r["mode"] == "pitch" else "Diagnosis",
+        "Audience Voice": "Yes" if r["with_voice"] else "No",
+        "Period": f'{(r["period_start"] or "")[:10]} → {(r["period_end"] or "")[:10]}',
+        "Downloaded": (r["created_at"] or "").replace("T", " ")[:16],
+    } for r in saved])
+    st.dataframe(table, hide_index=True, width="stretch")
+    labels = {f'{r["channel_title"] or r["channel_id"]} · '
+              f'{"Diagnosis" if r["mode"] != "pitch" else "Brand Pitch"} · '
+              f'{(r["created_at"] or "").replace("T", " ")[:16]}': r["id"] for r in saved}
+    pick = st.selectbox("Download a copy", list(labels), key="rep_pick")
+    rep = db.get_report(labels[pick])
+    if rep:
+        name = re.sub(r"[^A-Za-z0-9]+", "_", rep["channel_title"] or rep["channel_id"])
+        lab = "Diagnosis" if rep["mode"] != "pitch" else "Brand_Pitch"
+        st.download_button("📄 Download this copy", bytes(rep["pdf"]), type="primary", mime="application/pdf",
+                           file_name=f"{name}_{lab}_{(rep['created_at'] or '')[:10]}.pdf", key="rep_dl")
 
 
 # ------------------------------------------------------------------ router

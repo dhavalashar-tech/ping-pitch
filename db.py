@@ -56,6 +56,20 @@ def init(encryption_key: str, path: str = DB_PATH):
                 n          INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (channel_id, day)
             );
+            CREATE TABLE IF NOT EXISTS reports (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel_id    TEXT NOT NULL,
+                channel_title TEXT,
+                mode          TEXT,
+                period_start  TEXT,
+                period_end    TEXT,
+                with_voice    INTEGER NOT NULL DEFAULT 0,
+                source        TEXT,            -- 'creator' | 'team'
+                sha           TEXT NOT NULL,
+                pdf           BLOB NOT NULL,
+                created_at    TEXT,
+                UNIQUE (channel_id, sha)
+            );
             """
         )
 
@@ -190,3 +204,37 @@ def get_studio(channel_id):
 def delete_studio(channel_id):
     with _conn() as c:
         c.execute("DELETE FROM studio_viewers WHERE channel_id=?", (channel_id,))
+
+
+# ---------- saved report copies ----------
+def save_report(channel_id, channel_title, mode, period_start, period_end, with_voice, source, pdf_bytes):
+    """Keep a copy of a generated PDF. Deduplicated by content hash per channel, so the same
+    report rendered again on a page rerun is not stored twice. Returns the content sha."""
+    import hashlib
+    sha = hashlib.sha256(pdf_bytes).hexdigest()
+    with _conn() as c:
+        c.execute(
+            "INSERT OR IGNORE INTO reports "
+            "(channel_id, channel_title, mode, period_start, period_end, with_voice, source, sha, pdf, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (channel_id, channel_title, mode, str(period_start), str(period_end),
+             int(bool(with_voice)), source, sha, sqlite3.Binary(pdf_bytes), _now().isoformat()))
+    return sha
+
+
+def list_reports(channel_id=None, limit=500):
+    cols = ("id, channel_id, channel_title, mode, period_start, period_end, with_voice, source, "
+            "created_at, length(pdf) AS size")
+    with _conn() as c:
+        if channel_id:
+            rows = c.execute(f"SELECT {cols} FROM reports WHERE channel_id=? ORDER BY created_at DESC LIMIT ?",
+                             (channel_id, limit)).fetchall()
+        else:
+            rows = c.execute(f"SELECT {cols} FROM reports ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_report(report_id):
+    with _conn() as c:
+        r = c.execute("SELECT * FROM reports WHERE id=?", (report_id,)).fetchone()
+        return dict(r) if r else None
