@@ -148,12 +148,16 @@ def _tiles(pdf, items, per_row=4):
     w = (pdf.w - pdf.l_margin - pdf.r_margin - (per_row - 1) * 3) / per_row
     has_note = any(len(it) > 2 and it[2] for it in items)
     h = 21 if has_note else 17
+    if pdf.get_y() + h > pdf.page_break_trigger:   # don't start a row that won't fit
+        pdf.add_page()
     for i, it in enumerate(items):
         label, value = it[0], it[1]
         note = it[2] if len(it) > 2 else ""
         col = i % per_row
         if col == 0 and i:
             pdf.ln(h + 3)
+            if pdf.get_y() + h > pdf.page_break_trigger:
+                pdf.add_page()
         x = pdf.l_margin + col * (w + 3)
         y = pdf.get_y()
         pdf.set_fill_color(*LIGHT)
@@ -461,6 +465,145 @@ def _recent(pdf, df, dec, pitch=False):
     pdf.set_text_color(*GREY)
     pdf.multi_cell(0, 4, f"From {_pl(dec.get('comments_read', 0), 'top comment')}; quotes translated into English; "
                          "percentages are approximate.", new_x="LMARGIN", new_y="NEXT")
+
+
+# Indian festival / season windows (approx; movable festivals use best-estimate 2026 dates).
+# Used only as a secondary hint when no upload explains a spike.
+FESTIVALS = [
+    ((1, 13), (1, 15), "Makar Sankranti"), ((1, 26), (1, 26), "Republic Day"),
+    ((3, 18), (3, 21), "Gudi Padwa"), ((8, 15), (8, 15), "Independence Day"),
+    ((9, 12), (9, 17), "Ganesh Chaturthi"), ((10, 18), (10, 22), "Navratri / Dussehra"),
+    ((11, 6), (11, 10), "Diwali"), ((12, 24), (12, 26), "Christmas"),
+]
+
+
+def _festival(day):
+    try:
+        d = pd.Timestamp(day)
+    except Exception:
+        return ""
+    md = (d.month, d.day)
+    for a, b, name in FESTIVALS:
+        if a <= md <= b:
+            return name
+    return ""
+
+
+def _uploads_by_day(data):
+    """{date-string: [video titles]} from any dataframe that carries published dates + titles."""
+    out = {}
+    for key in ("recent", "videos"):
+        df = data.get(key)
+        if df is None or getattr(df, "empty", True) or "published" not in df:
+            continue
+        for _, r in df.iterrows():
+            d = str(r.get("published", ""))[:10]
+            t = str(r.get("title") or r.get("video", ""))
+            if len(d) == 10:
+                out.setdefault(d, [])
+                if t and t not in out[d]:
+                    out[d].append(t)
+    return out
+
+
+def _cause(day, uploads):
+    """Short cause tag for a peak/dip, per the brief's logic: upload that day or the day before,
+    else a festival/season, else 'No clear cause in the data'."""
+    d = pd.Timestamp(day)
+    for off in (0, -1):
+        key = (d + pd.Timedelta(days=off)).strftime("%Y-%m-%d")
+        if uploads.get(key):
+            t = uploads[key][0]
+            return "Upload: " + (t[:28] + "…" if len(t) > 29 else t)
+    fest = _festival(day)
+    if fest:
+        return fest
+    return "No clear cause"
+
+
+def _peaks_dips(y):
+    """Indices of the 2 highest peaks and the 2 sharpest dips (biggest drop vs neighbours),
+    each pair kept at least 3 days apart so labels don't collide."""
+    y = y.reset_index(drop=True)
+    n = len(y)
+
+    def _spread(cands, k=2, gap=3):
+        out = []
+        for i in cands:
+            if all(abs(i - j) >= gap for j in out):
+                out.append(i)
+            if len(out) == k:
+                break
+        return out
+
+    peaks = _spread(list(y.sort_values(ascending=False).index))
+    drops = {}
+    for i in range(1, n - 1):
+        drops[i] = max(y[i - 1], y[i + 1]) - y[i]
+    ordered = sorted(drops, key=lambda i: drops[i], reverse=True)
+    dips = _spread([i for i in ordered if drops[i] > 0])
+    return peaks, dips
+
+
+def _annotated_daily_chart(daily, uploads, color):
+    x = pd.to_datetime(daily["day"])
+    y = daily["views"].astype(float).reset_index(drop=True)
+    xd = x.reset_index(drop=True)
+    fig, ax = plt.subplots(figsize=(8, 2.9), dpi=160)
+    rgb = [c / 255 for c in color]
+    ax.plot(xd, y, color=rgb, linewidth=1.8)
+    ax.fill_between(xd, y, color=rgb, alpha=0.12)
+    # upload markers
+    up_idx = [i for i, d in enumerate(xd) if uploads.get(d.strftime("%Y-%m-%d"))]
+    if up_idx:
+        ax.scatter([xd[i] for i in up_idx], [y[i] for i in up_idx], s=16, color="#8B1A1A",
+                   zorder=5, label="Upload day")
+        ax.legend(loc="upper right", fontsize=7, frameon=False)
+    peaks, dips = _peaks_dips(y)
+    span = (y.max() - y.min()) or 1
+    for i in peaks:
+        ax.annotate(f"{xd[i]:%d %b} · {_cause(xd[i], uploads)}", (xd[i], y[i]),
+                    xytext=(0, 9), textcoords="offset points", ha="center", fontsize=6.5,
+                    color="#8B1A1A", fontweight="bold")
+    for i in dips:
+        ax.annotate(f"{xd[i]:%d %b} dip · {_cause(xd[i], uploads)}", (xd[i], y[i]),
+                    xytext=(0, -12), textcoords="offset points", ha="center", fontsize=6.5, color="#555555")
+    ax.set_ylim(bottom=0, top=y.max() + span * 0.22)
+    ax.set_title("Daily views — uploads marked, peaks and dips labelled", loc="left", fontsize=10,
+                 color="#1D318A", fontweight="bold")
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    ax.spines["left"].set_color("#cccccc")
+    ax.spines["bottom"].set_color("#cccccc")
+    ax.tick_params(labelsize=7.5, colors="#555555")
+    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%d %b"))
+    ax.grid(axis="y", color="#eeeeee", linewidth=0.8)
+    fig.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png")
+    plt.close(fig)
+    buf.seek(0)
+    return buf
+
+
+def _month_top_videos(data, months):
+    """{month-period: [top video titles]} for the given peak months, from any videos dataframe."""
+    frames = []
+    life = data.get("lifetime") or {}
+    for df in (life.get("top"), data.get("videos"), data.get("recent")):
+        if df is not None and not getattr(df, "empty", True) and "published" in df:
+            frames.append(df[["title", "published", "views"]] if "title" in df else None)
+    frames = [f for f in frames if f is not None]
+    if not frames:
+        return {}
+    allv = pd.concat(frames, ignore_index=True).drop_duplicates(subset=["title"])
+    allv["m"] = pd.to_datetime(allv["published"], errors="coerce").dt.to_period("M")
+    out = {}
+    for m in months:
+        sub = allv[allv["m"] == m].sort_values("views", ascending=False)
+        out[m] = [str(t) for t in sub["title"].head(3)]
+    return out
 
 
 def _yearly_chart(y):
@@ -1242,18 +1385,29 @@ def _sec_trends(pdf, data):
     y = data.get("yearly")
     if (daily is None or daily.empty) and (y is None or y.empty):
         return
-    _num_section(pdf, 6, "Trends", "Upload markers and peak/dip labels on the graphs are the next build step.")
+    _num_section(pdf, 6, "Trends", "Each graph marks uploads and labels its biggest peaks and dips.")
     if daily is not None and not daily.empty:
         _heading(pdf, "Daily views")
         pdf.ln(1)
-        pdf.image(_chart(daily, "views", "", ACCENT), w=pdf.w - 30)
+        uploads = _uploads_by_day(data)
+        pdf.image(_annotated_daily_chart(daily, uploads, ACCENT), w=pdf.w - 30)
         pdf.ln(1)
-        _ta(pdf, _diag(data, "trends_daily") or {
-            "tells": ["Each spike lines up with an upload or an ad push; label the top 2 peaks and dips next.",
-                      "A steady rise that holds for days usually means an ad campaign, not organic reach."],
-            "actions": ["Publish the next long-form recipe the day after an ad push, when reach is highest."]})
+        block = _diag(data, "trends_daily")
+        if not block.get("tells"):
+            yv = daily["views"].astype(float).reset_index(drop=True)
+            xd = pd.to_datetime(daily["day"]).reset_index(drop=True)
+            pk, dp = _peaks_dips(yv)
+            tells = [f"Biggest peak: {_n(yv[pk[0]])} views on {xd[pk[0]]:%d %b} — {_cause(xd[pk[0]], uploads)}."]
+            if len(pk) > 1:
+                tells.append(f"Next peak: {_n(yv[pk[1]])} on {xd[pk[1]]:%d %b} — {_cause(xd[pk[1]], uploads)}.")
+            if dp:
+                tells.append(f"Sharpest dip: {_n(yv[dp[0]])} on {xd[dp[0]]:%d %b} — {_cause(xd[dp[0]], uploads)}.")
+            block = {"tells": tells,
+                     "actions": ["Publish the next long-form recipe the day after a peak, when reach is highest.",
+                                 "If a peak has no upload behind it, check whether an ad push drove it and for how long."]}
+        _ta(pdf, block)
     if y is not None and not y.empty:
-        if pdf.get_y() > 190:
+        if pdf.get_y() > 185:
             pdf.add_page()
         y = y.reset_index(drop=True)
         _heading(pdf, "Monthly watch hours (last 12 months)")
@@ -1265,12 +1419,19 @@ def _sec_trends(pdf, data):
         top = y["watch_hours"].nlargest(3)
         low_i = y["watch_hours"].idxmin()
         peaks = ", ".join(f"{months[i]:%b %Y} ({y['watch_hours'][i] / avg - 1:+.0%})" for i in top.index)
-        _ta(pdf, _diag(data, "trends_monthly") or {
-            "tells": [f"Strongest months: {peaks} vs the monthly average.",
-                      f"Quietest month: {months[low_i]:%b %Y} ({y['watch_hours'][low_i] / avg - 1:+.0%})."],
-            "actions": ["Schedule winter and festival recipes through the peak months.",
-                        "Plan cool summer recipes in advance to soften the quiet months.",
-                        "Pitch brand deals for the channel's peak season."]})
+        block = _diag(data, "trends_monthly")
+        if not block.get("tells"):
+            tells = [f"Strongest months: {peaks} vs the monthly average.",
+                     f"Quietest month: {months[low_i]:%b %Y} ({y['watch_hours'][low_i] / avg - 1:+.0%})."]
+            tops = _month_top_videos(data, [m.to_period("M") for m in months[top.index]])
+            for m, vids in tops.items():
+                if vids:
+                    tells.append(f"Drove {m.strftime('%b %Y')}: " + "; ".join(vids[:2]) + ".")
+            block = {"tells": tells,
+                     "actions": ["Schedule winter and festival recipes through the peak months.",
+                                 "Plan cool summer recipes in advance to soften the quiet months.",
+                                 "Pitch brand deals for the channel's peak season."]}
+        _ta(pdf, block)
 
 
 # ---- Section 7: Where viewers come from -------------------------------------------------------
