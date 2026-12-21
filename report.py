@@ -21,10 +21,20 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_DIR = os.path.join(_HERE, "fonts") if os.path.isdir(os.path.join(_HERE, "fonts")) else _HERE
 
 NAVY = (22, 44, 145)      # Kaaching / PING navy
-ACCENT = (239, 114, 86)   # Kaaching coral
+ACCENT = (239, 114, 86)   # Kaaching coral (brand-pitch accent)
 GREY = (110, 117, 128)
 LIGHT = (236, 245, 253)
 LINE = (227, 233, 243)
+
+# ---- Diagnosis-report palette (matches Shweta's mockup); applied only while _DIAG is True ----
+RED_DEEP = (123, 23, 29)   # header band + CTA
+RED = (198, 40, 40)        # section numbers, action accents, peak bars
+SKY = (234, 242, 251)      # pale-blue tile / "what this tells us" box
+SKY_HEAD = (219, 233, 248)  # table header fill
+SKY_INK = (38, 92, 162)    # blue headings / table-header text
+ROSE = (252, 236, 236)     # pale-pink "action points" box
+CHART_BLUE = (59, 130, 196)
+_DIAG = False              # set True around the diagnosis body so shared helpers restyle
 
 TRAFFIC_NAMES = {
     "YT_SEARCH": "YouTube search", "RELATED_VIDEO": "Suggested videos", "SUBSCRIBER": "Browse features (home, subscriptions)",
@@ -190,8 +200,12 @@ def _fit(pdf, text, width):
 
 def _table_head(pdf, headers, widths, aligns):
     pdf.set_font("Noto", "B", 8)
-    pdf.set_fill_color(*NAVY)
-    pdf.set_text_color(255, 255, 255)
+    if _DIAG:
+        pdf.set_fill_color(*SKY_HEAD)
+        pdf.set_text_color(*SKY_INK)
+    else:
+        pdf.set_fill_color(*NAVY)
+        pdf.set_text_color(255, 255, 255)
     for h, w, a in zip(headers, widths, aligns):
         pdf.cell(w, 7, " " + h + " ", fill=True, align=a)
     pdf.ln()
@@ -610,7 +624,8 @@ def _yearly_chart(y):
     x = pd.to_datetime(y["month"])
     hrs = y["watch_hours"]
     top3 = set(hrs.nlargest(3).index)
-    colors = [[c / 255 for c in (ACCENT if i in top3 else NAVY)] for i in y.index]
+    peak_c = RED if _DIAG else ACCENT
+    colors = [[c / 255 for c in (peak_c if i in top3 else NAVY)] for i in y.index]
     fig, ax = plt.subplots(figsize=(8, 2.8), dpi=160)
     ax.bar(x.dt.strftime("%b %y"), hrs, color=colors, width=0.7)
     ax.set_title("Monthly watch time (hours) — peak months highlighted", loc="left", fontsize=10,
@@ -1101,7 +1116,7 @@ def _num_section(pdf, num, title, sub=""):
     pdf.ln(4)
     y = pdf.get_y()
     pdf.set_font("Noto", "B", 10)
-    pdf.set_text_color(*ACCENT)
+    pdf.set_text_color(*RED)
     pdf.cell(9, 8, f"{num:02d}")
     pdf.set_font("Noto", "B", 14)
     pdf.set_text_color(*NAVY)
@@ -1112,7 +1127,7 @@ def _num_section(pdf, num, title, sub=""):
         pdf.set_font("Noto", size=8.5)
         pdf.set_text_color(*GREY)
         pdf.multi_cell(0, 4.4, sub, new_x="LMARGIN", new_y="NEXT")
-    pdf.set_draw_color(*ACCENT)
+    pdf.set_draw_color(*RED)
     pdf.set_line_width(0.6)
     pdf.line(pdf.l_margin, pdf.get_y() + 1, pdf.l_margin + 18, pdf.get_y() + 1)
     pdf.ln(4)
@@ -1124,34 +1139,44 @@ def _heading(pdf, text, color=None):
     pdf.cell(0, 6, text, new_x="LMARGIN", new_y="NEXT")
 
 
+def _box(pdf, heading, hcolor, bg, items):
+    """A filled callout box (sky / rose) with a coloured heading and bulleted items."""
+    items = [str(i) for i in items if i]
+    if not items:
+        return
+    full = pdf.w - pdf.l_margin - pdf.r_margin
+    pad = 3.2
+    tw = full - 2 * pad
+    pdf.set_font("Noto", size=8.5)
+    nlines = sum(len(pdf.multi_cell(tw, 4.6, "•  " + it, dry_run=True, output="LINES")) for it in items)
+    h = 7 + nlines * 4.6 + pad
+    if pdf.get_y() + h > pdf.page_break_trigger:
+        pdf.add_page()
+    x, y = pdf.l_margin, pdf.get_y()
+    pdf.set_fill_color(*bg)
+    pdf.rect(x, y, full, h, style="F")
+    pdf.set_xy(x + pad, y + pad - 0.5)
+    pdf.set_font("Noto", "B", 9.5)
+    pdf.set_text_color(*hcolor)
+    pdf.cell(0, 5, heading, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Noto", size=8.5)
+    pdf.set_text_color(40, 40, 40)
+    for it in items:
+        pdf.set_x(x + pad)
+        pdf.multi_cell(tw, 4.6, "•  " + it, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_y(y + h + 2.5)
+
+
 def _ta(pdf, block):
-    """Render a {'tells':[...], 'actions':[...]} block as 'What this tells us' + 'Action points'."""
+    """Render a {'tells':[...], 'actions':[...]} block as sky/rose callout boxes."""
     block = block or {}
     tells = [t for t in block.get("tells", []) if t]
     actions = [a for a in block.get("actions", []) if a]
     if not tells and not actions:
         return
-    if pdf.get_y() > 240:
-        pdf.add_page()
     pdf.ln(1)
-    if tells:
-        _heading(pdf, "What this tells us")
-        pdf.set_font("Noto", size=8.5)
-        pdf.set_text_color(40, 40, 40)
-        for t in tells:
-            pdf.set_x(pdf.l_margin + 2)
-            pdf.multi_cell(0, 4.6, "•  " + str(t), new_x="LMARGIN", new_y="NEXT")
-            pdf.ln(0.4)
-        pdf.ln(0.8)
-    if actions:
-        _heading(pdf, "Action points", ACCENT)
-        pdf.set_font("Noto", size=8.5)
-        pdf.set_text_color(40, 40, 40)
-        for a in actions:
-            pdf.set_x(pdf.l_margin + 2)
-            pdf.multi_cell(0, 4.6, "•  " + str(a), new_x="LMARGIN", new_y="NEXT")
-            pdf.ln(0.4)
-    pdf.ln(2)
+    _box(pdf, "What this tells us", SKY_INK, SKY, tells)
+    _box(pdf, "Action points", RED, ROSE, actions)
 
 
 def _diag(data, key):
@@ -1221,12 +1246,12 @@ def _sec_usp(pdf, data):
     full = pdf.w - pdf.l_margin - pdf.r_margin
     if u.get("usp"):
         y = pdf.get_y()
-        pdf.set_fill_color(*LIGHT)
+        pdf.set_fill_color(*ROSE)
         pdf.set_font("Noto", "B", 11)
         pdf.set_text_color(*NAVY)
         pdf.set_x(pdf.l_margin + 4)
         pdf.multi_cell(full - 6, 6, u["usp"], fill=True, align="L", new_x="LMARGIN", new_y="NEXT")
-        pdf.set_draw_color(*ACCENT)
+        pdf.set_draw_color(*RED)
         pdf.set_line_width(0.8)
         pdf.line(pdf.l_margin, y, pdf.l_margin, pdf.get_y())
         pdf.ln(3)
@@ -1315,17 +1340,17 @@ def _sec_format(pdf, data, label, num):
         pdf.ln(1)
     period_titles = {v["title"] for v in top_period}
     all_titles = {v["title"] for v in all_time}
-    _heading(pdf, "Top 10 of all time", ACCENT)
+    _heading(pdf, "Top 10 of all time", RED)
     _fmt_list_table(pdf, all_time, {t: "Also top this period" for t in all_titles & period_titles},
                     shorts, today, "Views")
     if pdf.get_y() > 215:
         pdf.add_page()
-    _heading(pdf, "Top 10 in this period", ACCENT)
+    _heading(pdf, "Top 10 in this period", RED)
     _fmt_list_table(pdf, top_period, {t: "Also all-time top 10" for t in period_titles & all_titles},
                     shorts, today, "Views (period)")
     if pdf.get_y() > 215:
         pdf.add_page()
-    _heading(pdf, f"Last 10 {label.lower()} uploads", ACCENT)
+    _heading(pdf, f"Last 10 {label.lower()} uploads", RED)
     _fmt_list_table(pdf, recent, {}, shorts, today, "Views")
     pdf.set_font("Noto", size=7.5)
     pdf.set_text_color(*GREY)
@@ -1390,7 +1415,7 @@ def _sec_trends(pdf, data):
         _heading(pdf, "Daily views")
         pdf.ln(1)
         uploads = _uploads_by_day(data)
-        pdf.image(_annotated_daily_chart(daily, uploads, ACCENT), w=pdf.w - 30)
+        pdf.image(_annotated_daily_chart(daily, uploads, CHART_BLUE), w=pdf.w - 30)
         pdf.ln(1)
         block = _diag(data, "trends_daily")
         if not block.get("tells"):
@@ -1532,28 +1557,14 @@ def _sec_takeaways(pdf, data):
     pdf.add_page()
     _num_section(pdf, 9, "Key takeaways", "A one-page recap you can act on without reading anything else.")
     full = pdf.w - pdf.l_margin - pdf.r_margin
-    if working:
-        _heading(pdf, "What's working")
-        pdf.set_font("Noto", size=8.5)
-        pdf.set_text_color(40, 40, 40)
-        for w in working[:3]:
-            pdf.set_x(pdf.l_margin + 2)
-            pdf.multi_cell(0, 4.6, "•  " + str(w), new_x="LMARGIN", new_y="NEXT")
-        pdf.ln(1.5)
-    if fixing:
-        _heading(pdf, "What needs fixing", ACCENT)
-        pdf.set_font("Noto", size=8.5)
-        pdf.set_text_color(40, 40, 40)
-        for f in fixing[:3]:
-            pdf.set_x(pdf.l_margin + 2)
-            pdf.multi_cell(0, 4.6, "•  " + str(f), new_x="LMARGIN", new_y="NEXT")
-        pdf.ln(1.5)
+    _box(pdf, "What's working", SKY_INK, SKY, working[:3])
+    _box(pdf, "What needs fixing", RED, ROSE, fixing[:3])
     if nexts:
         _heading(pdf, "Your next 5 actions")
         pdf.ln(1)
         for i, a in enumerate(nexts[:5], 1):
             y = pdf.get_y()
-            pdf.set_fill_color(*ACCENT)
+            pdf.set_fill_color(*RED)
             pdf.set_text_color(255, 255, 255)
             pdf.set_font("Noto", "B", 10)
             pdf.rect(pdf.l_margin, y, 7, 7, style="F")
@@ -1582,11 +1593,11 @@ def _sec_cta(pdf, data, contact_email, booking_link):
     pdf.ln(4)
     full = pdf.w - pdf.l_margin - pdf.r_margin
     y = pdf.get_y()
-    pdf.set_fill_color(*NAVY)
+    pdf.set_fill_color(*RED_DEEP)
     pdf.rect(pdf.l_margin, y, full, 54, style="F")
     pdf.set_xy(pdf.l_margin + 6, y + 5)
     pdf.set_font("Noto", "B", 8)
-    pdf.set_text_color(170, 190, 230)
+    pdf.set_text_color(238, 196, 198)
     pdf.cell(0, 5, "10 · TALK TO AN EXPERT", new_x="LMARGIN", new_y="NEXT")
     pdf.set_x(pdf.l_margin + 6)
     pdf.set_font("Noto", "B", 15)
@@ -1602,7 +1613,7 @@ def _sec_cta(pdf, data, contact_email, booking_link):
     pdf.ln(1)
     pdf.set_x(pdf.l_margin + 6)
     pdf.set_font("Noto", "B", 9)
-    pdf.set_text_color(*NAVY)
+    pdf.set_text_color(*RED_DEEP)
     bx, by = pdf.l_margin + 6, pdf.get_y()
     pdf.set_fill_color(255, 255, 255)
     pdf.rect(bx, by, 52, 8, style="F")
@@ -1617,17 +1628,22 @@ def _sec_cta(pdf, data, contact_email, booking_link):
 
 
 def _diagnosis_body(pdf, data, start, end, contact_email, booking_link, voice):
-    _sec_snapshot(pdf, data, start, end)
-    _sec_usp(pdf, data)
-    _sec_format(pdf, data, "Long-form", 3)
-    _sec_format(pdf, data, "Shorts", 4)
-    _sec_loyalty(pdf, data)
-    _sec_trends(pdf, data)
-    _sec_traffic(pdf, data)
-    _sec_audience(pdf, data)
-    _sec_takeaways(pdf, data)
-    _sec_cta(pdf, data, contact_email, booking_link)
-    return bytes(pdf.output())
+    global _DIAG
+    _DIAG = True
+    try:
+        _sec_snapshot(pdf, data, start, end)
+        _sec_usp(pdf, data)
+        _sec_format(pdf, data, "Long-form", 3)
+        _sec_format(pdf, data, "Shorts", 4)
+        _sec_loyalty(pdf, data)
+        _sec_trends(pdf, data)
+        _sec_traffic(pdf, data)
+        _sec_audience(pdf, data)
+        _sec_takeaways(pdf, data)
+        _sec_cta(pdf, data, contact_email, booking_link)
+        return bytes(pdf.output())
+    finally:
+        _DIAG = False
 
 
 def build_pdf(data, start, end, prepared_by="Ping Network", voice=None, sections=None, prepared_for="",
@@ -1650,10 +1666,11 @@ def build_pdf(data, start, end, prepared_by="Ping Network", voice=None, sections
     pdf.footer_text = (f"Ping Network · {title} · YouTube Analytics data, read-only access granted by the channel owner")
     pdf.add_page()
 
-    # ---- header band
-    pdf.set_fill_color(*NAVY)
+    # ---- header band (red for diagnosis, navy for the brand pitch)
+    band, stripe = (RED_DEEP, RED) if not pitch else (NAVY, ACCENT)
+    pdf.set_fill_color(*band)
     pdf.rect(0, 0, pdf.w, 44, style="F")
-    pdf.set_fill_color(*ACCENT)
+    pdf.set_fill_color(*stripe)
     pdf.rect(0, 44, pdf.w, 1.4, style="F")
     pdf.set_xy(15, 10)
     pdf.set_font("Noto", "B", 9)
