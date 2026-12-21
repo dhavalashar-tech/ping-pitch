@@ -28,6 +28,7 @@ from googleapiclient.errors import HttpError
 
 import db
 import recent
+import advise
 import reach
 import report
 import studio_import
@@ -662,7 +663,7 @@ PDF_SECTIONS = ["Summary", "Channel at a glance", "Creator USP (lifetime)", "Per
                 "Engaged views & loyalty", "New, casual & regular viewers", "Impressions & click-through rate",
                 "Revenue", "Daily trends",
                 "12-month trend", "Traffic sources", "Top countries", "Top cities", "Audience age & gender",
-                "Shorts vs long-form", "Last 10 uploads", "Audience Voice"]
+                "Shorts vs long-form", "Video strategy", "Last 10 uploads", "Audience Voice"]
 PDF_DEFAULT = [x for x in PDF_SECTIONS if x != "Revenue"]   # creator earnings are usually not for brands
 
 
@@ -698,6 +699,22 @@ def pdf_for(channel_id, start, end, voice_json="", sections=tuple(PDF_DEFAULT), 
             rdf, _ = load_reach(channel_id, start, end)
             if rdf is not None and not rdf.empty:
                 data["reach"] = rdf
+        except Exception:
+            pass
+    if mode == "diagnosis" and "Video strategy" in sections:
+        try:
+            life = data.get("lifetime") or load_lifetime(channel_id, usp_week())[0]
+            data["lifetime"] = life
+            rec = data.get("recent")
+            if rec is None:
+                rec = load_recent(channel_id, dt.date.today().isoformat())
+                data["recent"] = rec
+            lists = advise.build_lists(life.get("top"), data.get("videos"), rec, start, end)
+            if advise.has_data(lists):
+                data["strategy_lists"] = lists
+                ai_gate(channel_id)
+                data["advice"] = advise.analyse(lists, start, end, CFG["ANTHROPIC_API_KEY"],
+                                                 CFG.get("ANTHROPIC_MODEL"))
         except Exception:
             pass
     v = json.loads(voice_json) if voice_json and "Audience Voice" in sections else None
